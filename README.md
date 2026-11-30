@@ -161,5 +161,5 @@ cargo build --release --manifest-path rust/Cargo.toml --bin batchbench
 cargo build --release --manifest-path rust/Cargo.toml --bin batchbench-agent
 ```
 
-Releases are cut by Release Please; a `v*` tag builds platform wheels and publishes
-them to PyPI.
+To release, bump the version in `pyproject.toml` in a normal PR, then push a `v*` tag on
+that commit: the tag builds platform wheels and publishes them to PyPI.
