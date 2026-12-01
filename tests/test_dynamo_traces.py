@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import gzip
 import hashlib
 import json
@@ -302,6 +303,37 @@ class HashShapeTest(unittest.TestCase):
         self.assertIsNone(record_from_trace(exact_with_extra, stats))
         self.assertIsNone(record_from_trace(inflated, stats))
         self.assertEqual(stats.malformed_hashes, 3)
+
+    def test_a_strided_row_reads_as_blocks_of_its_stride(self):
+        def strided(row):
+            # What a frontend serving one-token KV blocks writes: the hashes at every 64 tokens
+            # and the last, with the stride named.
+            row["request"]["replay"].update(trace_block_size=1, input_sequence_hash_stride=64)
+            return row
+
+        stats = TraceStats()
+        record = record_from_trace(strided(trace(T0, ["a", "b"], tail=10)), stats)
+        self.assertEqual(list(record.chain), chain_of(["a", "b"]))
+        self.assertEqual((record.block_size, record.tail_tokens), (64, 10))
+        self.assertEqual(record.partial_hash, partial_of(["a", "b"], 10))
+        self.assertEqual(stats.block_sizes, {64: 1})
+
+        # It replays as the same row at 64-token blocks would.
+        def blocks(rows):
+            return [request["blocks"] for plan in plans_for(rows) for request in plan["requests"]]
+
+        turns = [trace(T0, ["s1", "u1"], tail=40, session_id="s"),
+                 trace(T0 + timedelta(seconds=5), ["s1", "u1", "u1-filled", "x1"], tail=12, session_id="s")]
+        native = blocks(turns)
+        self.assertEqual(blocks([strided(copy.deepcopy(row)) for row in turns]), native)
+
+    def test_a_stride_that_is_not_a_larger_multiple_of_the_block_size_is_malformed(self):
+        stats = TraceStats()
+        for block_size, stride in [(1, 0), (64, 64), (16, 24), (1, "64"), (1, True)]:
+            row = trace(T0, ["a"], tail=0)
+            row["request"]["replay"].update(trace_block_size=block_size, input_sequence_hash_stride=stride)
+            self.assertIsNone(record_from_trace(row, stats), (block_size, stride))
+        self.assertEqual(stats.malformed_hashes, 5)
 
     def test_a_turn_extending_a_partial_last_block_links_and_seeds_its_tail(self):
         first = trace(T0, ["s1", "u1"], tail=40)

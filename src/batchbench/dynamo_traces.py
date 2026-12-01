@@ -3,7 +3,8 @@
 A Dynamo frontend with request tracing enabled writes one ``request_end`` row
 (``dynamo.request.trace.v1``) per request: timings, token counts, and the KV router's
 cumulative block hashes of the prompt (``replay.input_sequence_hashes``, one per full block of
-``replay.trace_block_size`` tokens). The hashes play the role of a prompt chain, at block rather
+``replay.trace_block_size`` tokens, or of ``replay.input_sequence_hash_stride`` tokens when the
+row names one). The hashes play the role of a prompt chain, at block rather
 than message granularity, so sessions are rebuilt with the same strict-prefix rule as
 :mod:`batchbench.export_plans`:
 
@@ -157,6 +158,15 @@ def record_from_trace(
     if not _is_count(block_size) or block_size == 0 or not isinstance(hashes, list):
         stats.malformed_hashes += 1
         return None
+    # Below 64-token KV blocks, Dynamo records a hash only every ``input_sequence_hash_stride``
+    # tokens, and the last one. Each still chains over the whole prefix before it, so the row
+    # reads as one whose blocks are the stride.
+    stride = replay.get("input_sequence_hash_stride")
+    if stride is not None:
+        if not _is_count(stride) or stride <= block_size or stride % block_size:
+            stats.malformed_hashes += 1
+            return None
+        block_size = stride
     try:
         chain = array("Q", hashes)
     except (TypeError, OverflowError):

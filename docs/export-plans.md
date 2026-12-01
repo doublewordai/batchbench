@@ -106,6 +106,7 @@ Fields read from each row:
 | `request.input_tokens` | `prompt_tokens` (`replay.input_length` when absent or short of the hashed blocks) |
 | `request.output_tokens` | `output_tokens`; rows without a positive count are dropped |
 | `request.replay.trace_block_size` | Tokens per hashed block; varies by deployment |
+| `request.replay.input_sequence_hash_stride` | When present, tokens between recorded hashes; it replaces the block size |
 | `request.replay.input_length` | Hashed prompt length |
 | `request.replay.input_sequence_hashes` | Cumulative hash of each full block of the prompt, then of the partial last block when one remains |
 | `request.x_request_id` | The caller's `x-request-id` header, when it sent one |
@@ -118,6 +119,13 @@ soon as a later turn fills that block, so it is split off and never used for lin
 cutting, only to seed the tail block. Rows that hash only the full blocks are read the
 same way. A row with more hashes than `ceil(input_length / trace_block_size)`, or whose full
 blocks hold more tokens than the prompt, is counted as `malformed_hashes`.
+
+When the KV blocks are smaller than 64 tokens, Dynamo keeps only the hash at each multiple of
+`input_sequence_hash_stride` tokens and the last hash. Each hash still covers the whole prefix
+before it, so such a row is read as one whose block size is the stride, and everything above
+applies with the stride in place of `trace_block_size`. Prefixes are therefore shared only up to
+their last stride boundary. A stride that is not a larger multiple of `trace_block_size` is
+counted as `malformed_hashes`.
 
 Trace files are named by upload time, and a file can hold rows received long before it
 was written, so every file is read and rows are windowed by `request_received_ms`:
